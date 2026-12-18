@@ -38,7 +38,8 @@ internal sealed record VttDocument(IReadOnlyList<VttCue> Cues, bool HasWordTimin
 /// segment runs to the next timestamp, and the last to the cue's end. A timestamp that runs backwards or
 /// past the cue is held inside it.</item>
 /// <item><c>&lt;v Name&gt;</c> / <c>&lt;v.loud Name&gt;</c> name the singer of a line (a voice span left open
-/// runs on to the next lines); the first voice met on a line is the line's.</item>
+/// runs on to the next lines); the first voice named on a line is the line's, even when words outside any
+/// voice span come before it.</item>
 /// <item>Every other tag is stripped. The annotation of <c>&lt;ruby&gt;</c>, <c>&lt;rt&gt;</c> (and <c>&lt;rp&gt;</c>) is
 /// dropped, leaving the base text, since it would sit in the line as a second copy of the words.</item>
 /// <item>Entities <c>&amp;amp; &amp;lt; &amp;gt; &amp;nbsp; &amp;lrm; &amp;rlm;</c> and numeric ones are decoded; anything
@@ -227,8 +228,10 @@ internal static class VttParser
                 else
                 {
                     text.Append(c);
-                    var voice = stack.LastOrDefault(o => o.Name == "v")?.Voice;
-                    voices.TryAdd(lineNo, voice);
+                    // The first singer named on the line is its singer, even after words sung outside
+                    // any voice span ("I like <v Salame>lime.</v>").
+                    if (stack.LastOrDefault(o => o.Name == "v")?.Voice is { } voice)
+                        voices.TryAdd(lineNo, voice);
                 }
             }
         }

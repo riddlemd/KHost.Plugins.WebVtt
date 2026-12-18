@@ -350,6 +350,16 @@ public class VttParserTests
     }
 
     [Fact]
+    public void ALineThatStartsBeforeItsVoiceSpan_StillTakesTheVoice()
+    {
+        // MDN's sample: "I like <v Salame>lime.</v>" was left with no singer.
+        var line = Doc("WEBVTT\n\n00:00.000 --> 00:05.000\nI like <v Salame>lime.</v>").Cues[0].Lines[0];
+
+        Assert.Equal("Salame", line.Voice);
+        Assert.Equal("I like lime.", Text(line));
+    }
+
+    [Fact]
     public void VoicesAndTimestamps_WorkTogether()
     {
         var line = Doc("WEBVTT\n\n00:00.000 --> 00:04.000\n<v Ann>Sing <00:01.000>it <00:02.000>loud</v>").Cues[0].Lines[0];
