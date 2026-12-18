@@ -284,13 +284,8 @@ public class VttParserTests
     {
         var doc = Doc("WEBVTT\n\n00:00.000 --> 00:10.000\nlong words here <00:09.000>x");
 
-        Assert.True(doc.HasWordTiming);
         Assert.Equal(["long words here", " x"], doc.Cues[0].Lines[0].Words.Select(w => w.Text));
     }
-
-    [Fact]
-    public void AFileWithNoTimestamps_HasNoWordTiming()
-        => Assert.False(Doc("WEBVTT\n\n00:00.000 --> 00:10.000\nplain").HasWordTiming);
 
     // ---- voices ----
 

@@ -23,7 +23,7 @@ internal sealed record VttLine(string? Voice, IReadOnlyList<VttWord> Words)
 internal sealed record VttCue(double StartSeconds, double EndSeconds, IReadOnlyList<VttLine> Lines);
 
 /// <summary>What a .vtt file says: its cues in start order.</summary>
-internal sealed record VttDocument(IReadOnlyList<VttCue> Cues, bool HasWordTiming);
+internal sealed record VttDocument(IReadOnlyList<VttCue> Cues);
 
 /// <summary>A cue as written: its window and its payload lines, markup and all.</summary>
 internal sealed record RawCue(double StartSeconds, double EndSeconds, IReadOnlyList<string> Payload);
@@ -77,18 +77,14 @@ internal static partial class VttParser
             if (ReadTiming(block) is { } cue) raw.Add(cue);
 
         var cues = new List<VttCue>();
-        var hasWordTiming = false;
-
         foreach (var cue in RollingCaptions.Collapse(raw))
         {
-            var (payloadLines, hasStamps) = ReadPayload(string.Join('\n', cue.Payload), cue.StartSeconds, cue.EndSeconds);
-            if (payloadLines.Count == 0) continue;
-            cues.Add(new VttCue(cue.StartSeconds, cue.EndSeconds, payloadLines));
-            hasWordTiming |= hasStamps;
+            var payloadLines = ReadPayload(string.Join('\n', cue.Payload), cue.StartSeconds, cue.EndSeconds);
+            if (payloadLines.Count > 0) cues.Add(new VttCue(cue.StartSeconds, cue.EndSeconds, payloadLines));
         }
 
         // Stable: cues that start together keep the file's order.
-        return new VttDocument([.. cues.OrderBy(c => c.StartSeconds)], hasWordTiming);
+        return new VttDocument([.. cues.OrderBy(c => c.StartSeconds)]);
     }
 
     /// <summary>The blocks after the header, in file order.</summary>
@@ -204,10 +200,10 @@ internal static partial class VttParser
 
     private sealed record Open(string Name, string? Voice);
 
-    private static (List<VttLine> Lines, bool HasStamps) ReadPayload(string payload, double cueStart, double cueEnd)
+    private static List<VttLine> ReadPayload(string payload, double cueStart, double cueEnd)
     {
         var segments = new List<Segment>();
-        var voices = new Dictionary<int, string?>();
+        var voices = new Dictionary<int, string>();
         var stack = new List<Open>();
         var text = new StringBuilder();
         var segStart = cueStart;
@@ -297,7 +293,7 @@ internal static partial class VttParser
 
         Flush(cueEnd);
 
-        return (BuildLines(segments, voices, hasStamps), hasStamps);
+        return BuildLines(segments, voices, hasStamps);
     }
 
     /// <summary>The tag's name, lower case, without its classes or annotation.</summary>
@@ -309,7 +305,7 @@ internal static partial class VttParser
 
     // ---- words ----
 
-    private static List<VttLine> BuildLines(List<Segment> segments, Dictionary<int, string?> voices, bool hasStamps)
+    private static List<VttLine> BuildLines(List<Segment> segments, Dictionary<int, string> voices, bool hasStamps)
     {
         // A segment may run across payload lines; its time is shared out between them by length.
         var perLine = new SortedDictionary<int, List<VttWord>>();
