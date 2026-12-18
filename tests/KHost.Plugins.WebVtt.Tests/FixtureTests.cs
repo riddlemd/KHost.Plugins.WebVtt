@@ -134,6 +134,10 @@ public sealed class FixtureTests : IDisposable
         => Assert.Equal(["text0", "text1", "text2", "text3"], Texts((await ReadAsync("wpt-newlines.vtt"))!));
 
     [Fact]
+    public async Task WptCommentInCueText_KeepsBothLinesOfTheSecondCue()
+        => Assert.Equal(["NOTE text", "NOTE text", "NOTE text2"], Texts((await ReadAsync("wpt-comment-in-cue-text.vtt"))!));
+
+    [Fact]
     public async Task WptSignatureBom_IsAHeaderWithNoCues()
         => Assert.Null(await ReadAsync("wpt-signature-bom.vtt"));
 

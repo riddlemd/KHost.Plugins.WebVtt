@@ -596,13 +596,14 @@ public class VttParserTests
 
     [Fact]
     public void RollUpCaptionsOfThreeLines_GiveEachLineOnce()
-        => Assert.Equal(["one", "two", "three"], Texts(Doc(
-            "WEBVTT\n\n00:00.000 --> 00:02.000\none\n\n00:02.000 --> 00:04.000\none\ntwo\n\n00:04.000 --> 00:06.000\none\ntwo\nthree")));
+        => Assert.Equal(["one more", "two more", "three more"], Texts(Doc(
+            "WEBVTT\n\n00:00.000 --> 00:02.000\none <00:01.000>more\n\n00:02.000 --> 00:04.000\none more\ntwo <00:03.000>more"
+            + "\n\n00:04.000 --> 00:06.000\none more\ntwo more\nthree <00:05.000>more")));
 
     [Fact]
     public void ADroppedCarryOverLine_StillOpensItsVoiceForTheLinesAfterIt()
     {
-        var lines = Doc("WEBVTT\n\n00:00.000 --> 00:02.000\n<v Ann>Hello\n\n00:02.000 --> 00:04.000\n<v Ann>Hello\nworld").Cues.SelectMany(c => c.Lines).ToList();
+        var lines = Doc("WEBVTT\n\n00:00.000 --> 00:02.000\n<v Ann>Hel<00:01.000>lo\n\n00:02.000 --> 00:04.000\n<v Ann>Hello\nworld").Cues.SelectMany(c => c.Lines).ToList();
 
         Assert.Equal(["Hello", "world"], lines.Select(Text));
         Assert.Equal(["Ann", "Ann"], lines.Select(l => l.Voice));
@@ -613,25 +614,37 @@ public class VttParserTests
         => Assert.Equal(["Glory", "Hey", "hallelujah"], Texts(Doc(
             "WEBVTT\n\n00:01.000 --> 00:02.000\nGlory\n\n00:02.000 --> 00:02.010\nHey\n\n00:02.010 --> 00:03.000\nhallelujah")));
 
+    // The chorus tests time the first copy, so the file shows the sign of rolling and only the
+    // shape of the cues keeps the repeat.
     [Fact]
     public void AChorusLineSungTwice_InBackToBackCues_IsKept()
         => Assert.Equal(["Glory, glory, hallelujah", "Glory, glory, hallelujah"], Texts(Doc(
-            "WEBVTT\n\n00:01.000 --> 00:03.000\nGlory, glory, hallelujah\n\n00:03.000 --> 00:05.000\nGlory, glory, hallelujah")));
+            "WEBVTT\n\n00:01.000 --> 00:03.000\nGlory, glory, <00:02.000>hallelujah\n\n00:03.000 --> 00:05.000\nGlory, glory, hallelujah")));
 
     [Fact]
     public void ATwoLineChorusSungTwice_IsKept()
         => Assert.Equal(["Glory, glory", "hallelujah", "Glory, glory", "hallelujah"], Texts(Doc(
-            "WEBVTT\n\n00:01.000 --> 00:05.000\nGlory, glory\nhallelujah\n\n00:05.000 --> 00:09.000\nGlory, glory\nhallelujah")));
+            "WEBVTT\n\n00:01.000 --> 00:05.000\nGlory, glory\nhalle<00:04.000>lujah\n\n00:05.000 --> 00:09.000\nGlory, glory\nhallelujah")));
 
     [Fact]
     public void ALineRepeatedOnTopOfTheNextCue_WithItsOwnTimestamps_IsKept()
         => Assert.Equal(["His truth", "His truth", "is marching on"], Texts(Doc(
-            "WEBVTT\n\n00:01.000 --> 00:03.000\nHis truth\n\n00:03.000 --> 00:07.000\nHis <00:04.000>truth\nis <00:06.000>marching on")));
+            "WEBVTT\n\n00:01.000 --> 00:03.000\nHis <00:02.000>truth\n\n00:03.000 --> 00:07.000\nHis <00:04.000>truth\nis <00:06.000>marching on")));
+
+    [Fact]
+    public void ACueThatShowsTheLineBeforeAgain_WithNoSignOfRolling_KeepsIt()
+    {
+        // web-platform-tests' comment-in-cue-text.vtt: neither copy is timed and no hold cue comes
+        // between, so this is a cue showing two lines, not a caption rolling up.
+        var doc = Doc("WEBVTT\n\n00:00.000 --> 00:01.000\nNOTE text\n\n00:01.000 --> 00:02.000\nNOTE text\nNOTE text2");
+
+        Assert.Equal(["NOTE text", "NOTE text", "NOTE text2"], Texts(doc));
+    }
 
     [Fact]
     public void ALineRepeatedOnTopOfACueAfterAGap_IsKept()
         => Assert.Equal(["His truth", "His truth", "is marching on"], Texts(Doc(
-            "WEBVTT\n\n00:01.000 --> 00:03.000\nHis truth\n\n00:05.000 --> 00:09.000\nHis truth\nis marching on")));
+            "WEBVTT\n\n00:01.000 --> 00:03.000\nHis <00:02.000>truth\n\n00:05.000 --> 00:09.000\nHis truth\nis marching on")));
 
     // ---- overlap ----
 

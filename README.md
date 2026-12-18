@@ -40,7 +40,9 @@ Supported:
 - **Multi-line cues:** each payload line is a line of lyrics, sung one after the other in the cue's time.
 - **YouTube auto-captions** (`yt-dlp --write-auto-subs`): these roll two lines up the screen, writing each line three
   times (timed in its own cue, held alone for 10 ms, then untimed above the next line). Each line is shown once, with
-  its own word timing. Only that pattern is collapsed: a chorus line sung twice in back-to-back cues stays twice.
+  its own word timing. Only that pattern is collapsed, and only where the file shows it rolls (the line was timed in its
+own cue, or held in a short cue between): a chorus line sung twice in back-to-back cues stays twice, and so does a
+plain cue that shows the line before it again.
 - **Caption tokens that are not sung** are dropped: square-bracketed sound tags (`[Music]`, `[Applause]`,
   `[music and singing]`) and the speaker-change marker `>>` at the start of a line. A cue left empty is skipped. Words in
   parentheses, such as `(ooh)`, are sung and kept.

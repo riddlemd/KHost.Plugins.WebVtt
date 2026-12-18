@@ -16,11 +16,14 @@ namespace KHost.Plugins.WebVtt;
 /// <para>Read as written, every line would be sung three times, the second squeezed into 10 ms. So a
 /// hold cue (<see cref="HoldSeconds"/> or shorter) whose lines all repeat a neighbouring cue's is
 /// dropped, and a cue's leading lines are dropped when they are an untimed copy of the last lines of
-/// the cue before it and the two cues meet (within <see cref="MeetSeconds"/>); the cue keeps at
-/// least its last line. Broadcast roll-up captions of three lines collapse the same way.</para>
+/// the cue before it, the two cues meet (within <see cref="MeetSeconds"/>), and the file shows it is
+/// rolling there: the cue before timed its own last line with inline timestamps, or a hold cue came
+/// between. The cue keeps at least its last line. Roll-up captions of three lines collapse the same
+/// way.</para>
 /// <para>Nothing else is touched. A chorus line sung twice in back-to-back cues stays twice: a cue
-/// that is only that line keeps it, and so does a copy with timestamps of its own or one after a
-/// gap. A dropped line's tags are kept, so a voice span it opens still names the singer of the lines
+/// that is only that line keeps it, and so does a copy with timestamps of its own, one after a gap,
+/// or one in a plain file where nothing is timed or held (a cue showing two lines, the first of
+/// them the line before, as in web-platform-tests' comment-in-cue-text.vtt). A dropped line's tags are kept, so a voice span it opens still names the singer of the lines
 /// after it.</para>
 /// </remarks>
 internal static partial class RollingCaptions
@@ -51,6 +54,8 @@ internal static partial class RollingCaptions
 
         string[] lastLines = [];
         var lastEnd = double.NegativeInfinity;
+        var lastLineTimed = false;
+        var heldSinceLast = false;
 
         for (var i = 0; i < cues.Count; i++)
         {
@@ -63,13 +68,20 @@ internal static partial class RollingCaptions
             }
 
             if (IsHold(cue) && spoken[i].All(line => Neighbour(i - 1).Contains(line) || Neighbour(i + 1).Contains(line)))
+            {
+                heldSinceLast = true;
                 continue;
+            }
 
-            var meets = Math.Abs(cue.StartSeconds - lastEnd) <= MeetSeconds + Tolerance;
-            kept.Add(meets ? WithoutCarriedLines(cue, lastLines) : cue);
+            // Rolling, not a cue that shows two lines: the cue before timed its own last line, or a
+            // hold came between.
+            var rolls = Math.Abs(cue.StartSeconds - lastEnd) <= MeetSeconds + Tolerance && (lastLineTimed || heldSinceLast);
+            kept.Add(rolls ? WithoutCarriedLines(cue, lastLines) : cue);
 
             lastLines = spoken[i];
             lastEnd = cue.EndSeconds;
+            lastLineTimed = IsTimed(cue.Payload.Last(line => Plain(line).Length > 0));
+            heldSinceLast = false;
         }
 
         return kept;
