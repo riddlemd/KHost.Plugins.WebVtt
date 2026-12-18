@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using KHost.Common.Lyrics;
 
 namespace KHost.Plugins.WebVtt;
@@ -43,6 +44,8 @@ internal sealed record RawCue(double StartSeconds, double EndSeconds, IReadOnlyL
 /// <item><c>&lt;v Name&gt;</c> / <c>&lt;v.loud Name&gt;</c> name the singer of a line (a voice span left open
 /// runs on to the next lines); the first voice named on a line is the line's, even when words outside any
 /// voice span come before it.</item>
+/// <item>Caption tokens that are not sung are dropped: square-bracketed sound tags (<c>[Music]</c>) and a
+/// speaker-change marker (<c>&gt;&gt;</c>) starting a line. A cue left with no words is skipped.</item>
 /// <item>Every other tag is stripped. The annotation of <c>&lt;ruby&gt;</c>, <c>&lt;rt&gt;</c> (and <c>&lt;rp&gt;</c>) is
 /// dropped, leaving the base text, since it would sit in the line as a second copy of the words.</item>
 /// <item>Entities <c>&amp;amp; &amp;lt; &amp;gt; &amp;nbsp; &amp;lrm; &amp;rlm;</c> and numeric ones are decoded; anything
@@ -56,7 +59,7 @@ internal sealed record RawCue(double StartSeconds, double EndSeconds, IReadOnlyL
 /// no inline timestamps has its words share the cue's time by length, so the chase sweeps it.
 /// Nothing here throws on bad input; what cannot be read is skipped.
 /// </remarks>
-internal static class VttParser
+internal static partial class VttParser
 {
     /// <summary>Returns the document, or null when the text is not WebVTT.</summary>
     public static VttDocument? Parse(string text)
@@ -310,10 +313,17 @@ internal static class VttParser
     {
         // A segment may run across payload lines; its time is shared out between them by length.
         var perLine = new SortedDictionary<int, List<VttWord>>();
+        var lineHasWords = new HashSet<int>();
 
         foreach (var segment in segments)
         {
             var pieces = segment.Text.Split('\n');
+            for (var k = 0; k < pieces.Length; k++)
+            {
+                pieces[k] = WithoutCaptionTokens(pieces[k], atLineStart: !lineHasWords.Contains(segment.StartLine + k));
+                if (pieces[k].Trim(' ').Length > 0) lineHasWords.Add(segment.StartLine + k);
+            }
+
             var weights = pieces.Select(p => (double)p.Trim(' ').Length).ToArray();
             var total = weights.Sum();
             // Space alone has no weight but still separates the words either side of it.
@@ -344,6 +354,29 @@ internal static class VttParser
 
         return lines;
     }
+
+    /// <summary>A piece of a line less what captions show that is not sung: square-bracketed sound
+    /// tags (<c>[Music]</c>, <c>[Applause]</c>, <c>[music and singing]</c>) anywhere, and the speaker-change
+    /// marker (<c>&gt;&gt;</c> or <c>&gt;&gt;&gt;</c>) at the start of a line. Words in parentheses, such as a
+    /// backing vocal's <c>(ooh)</c>, are sung and kept.</summary>
+    private static string WithoutCaptionTokens(string piece, bool atLineStart)
+    {
+        if (piece.Length == 0) return piece;
+
+        var text = SoundTag().Replace(piece, "");
+        if (atLineStart) text = SpeakerChange().Replace(text, "");
+
+        return text.Length == piece.Length ? text : RunOfSpaces().Replace(text, " ");
+    }
+
+    [GeneratedRegex(@"\[[^\[\]\n]*\]")]
+    private static partial Regex SoundTag();
+
+    [GeneratedRegex(@"^ *>{2,3}(?= |$)")]
+    private static partial Regex SpeakerChange();
+
+    [GeneratedRegex(" {2,}")]
+    private static partial Regex RunOfSpaces();
 
     /// <summary>Splits an untimed piece into its words, sharing its time by length, as
     /// <see cref="LyricSyllables.SpreadByLength"/> does for every lyrics plugin.</summary>

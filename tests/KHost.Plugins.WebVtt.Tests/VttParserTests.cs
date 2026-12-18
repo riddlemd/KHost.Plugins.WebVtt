@@ -478,6 +478,69 @@ public class VttParserTests
     public void ABlankPayloadLine_IsNotALine()
         => Assert.Equal(["a", "b"], Texts(Doc("WEBVTT\n\n00:00.000 --> 00:04.000\na\n \nb")));
 
+    // ---- caption tokens that are not sung ----
+
+    [Theory]
+    [InlineData("once was [music] lost,", "once was lost,")]
+    [InlineData("[Music] Glory", "Glory")]
+    [InlineData("Glory [Applause]", "Glory")]
+    [InlineData("'Twas grace [music and singing] that", "'Twas grace that")]
+    public void ASquareBracketSoundTag_IsNotSung(string payload, string sung)
+        => Assert.Equal([sung], Texts(Doc("WEBVTT\n\n00:00.000 --> 00:05.000\n" + payload)));
+
+    [Fact]
+    public void ATimedSoundTag_LeavesTheWordsAroundItOnTheirOwnTimes()
+    {
+        var line = Doc("WEBVTT\n\n00:00.000 --> 00:05.000\nonce<00:01.000><c> was</c><00:02.000><c> [music]</c><00:03.000><c> lost,</c>").Cues[0].Lines[0];
+
+        Assert.Equal(["once", " was", " lost,"], line.Words.Select(w => w.Text));
+        Assert.Equal([0.0, 1.0, 3.0], line.Words.Select(w => w.StartSeconds));
+    }
+
+    [Theory]
+    [InlineData("[Music]")]
+    [InlineData("[music and singing]")]
+    [InlineData("&gt;&gt; [singing]")]
+    [InlineData(" \n[Applause]")]
+    public void ACueOfOnlySoundTagsAndMarkers_IsDropped(string payload)
+        => Assert.Empty(Doc("WEBVTT\n\n00:00.000 --> 00:05.000\n" + payload).Cues);
+
+    [Fact]
+    public void ASoundTag_TakesNoTimeFromTheLineBelowIt()
+    {
+        var line = Assert.Single(Doc("WEBVTT\n\n00:00.000 --> 00:04.000\n[Music]\nGlory").Cues[0].Lines);
+
+        Assert.Equal("Glory", Text(line));
+        Assert.Equal(0, line.StartSeconds);
+        Assert.Equal(4, line.EndSeconds);
+    }
+
+    [Theory]
+    [InlineData("&gt;&gt; Amazing [music]", "Amazing")]
+    [InlineData("&gt;&gt;&gt; Amazing", "Amazing")]
+    [InlineData(">> Amazing", "Amazing")]
+    [InlineData("<00:00.000>&gt;&gt; Amazing", "Amazing")]
+    [InlineData("[music] &gt;&gt; Amazing", "Amazing")]
+    public void ASpeakerChangeMarker_AtTheStartOfALine_IsNotSung(string payload, string sung)
+        => Assert.Equal([sung], Texts(Doc("WEBVTT\n\n00:00.000 --> 00:05.000\n" + payload)));
+
+    [Fact]
+    public void ASpeakerChangeMarker_OnASecondLine_IsNotSungEither()
+        => Assert.Equal(["Hi", "Bye"], Texts(Doc("WEBVTT\n\n00:00.000 --> 00:05.000\nHi\n&gt;&gt; Bye")));
+
+    [Theory]
+    [InlineData("(ooh) yeah")]
+    [InlineData("Glory (glory) hallelujah")]
+    [InlineData("five &gt;&gt; three")]
+    [InlineData("&gt; a quote")]
+    [InlineData("&gt;&gt;&gt;&gt; arrows")]
+    public void ParenthesesAndOtherAngleBrackets_AreSung(string payload)
+        => Assert.Equal([VttParser.DecodeEntities(payload)], Texts(Doc("WEBVTT\n\n00:00.000 --> 00:05.000\n" + payload)));
+
+    [Fact]
+    public void AGreaterThanPair_PartWayAlongATimedLine_IsSung()
+        => Assert.Equal(["five >> three"], Texts(Doc("WEBVTT\n\n00:00.000 --> 00:05.000\nfive <00:01.000>&gt;&gt; three")));
+
     // ---- rolling captions (YouTube auto-captions) ----
 
     // YouTube's auto-captions roll two lines up the screen. The cue that brings a line in times its

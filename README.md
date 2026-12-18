@@ -41,6 +41,9 @@ Supported:
 - **YouTube auto-captions** (`yt-dlp --write-auto-subs`): these roll two lines up the screen, writing each line three
   times (timed in its own cue, held alone for 10 ms, then untimed above the next line). Each line is shown once, with
   its own word timing. Only that pattern is collapsed: a chorus line sung twice in back-to-back cues stays twice.
+- **Caption tokens that are not sung** are dropped: square-bracketed sound tags (`[Music]`, `[Applause]`,
+  `[music and singing]`) and the speaker-change marker `>>` at the start of a line. A cue left empty is skipped. Words in
+  parentheses, such as `(ooh)`, are sung and kept.
 - **Overlapping cues:** both are shown, in the two rolling slots; a third waits for a slot, and a line is never taken
   off before its last word.
 - Long silences get a count-in bar, and Hebrew/Arabic text is drawn right to left.
