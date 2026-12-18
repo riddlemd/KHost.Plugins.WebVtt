@@ -1,6 +1,6 @@
 # KHost.Plugins.WebVtt
 
-[![KHost contracts 1.4](https://img.shields.io/badge/KHost-contracts%201.4-c8372d)](https://github.com/riddlemd/KHost)
+[![KHost contracts 1.6](https://img.shields.io/badge/KHost-contracts%201.6-c8372d)](https://github.com/riddlemd/KHost)
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -13,6 +13,8 @@ screen; a song without one plays as before.
 
 ## Install
 
+Needs KHost 2.6.0 or later.
+
 **By hand:** unzip the [release](https://github.com/riddlemd/KHost.Plugins.WebVtt/releases/latest) into its own folder
 under KHost's `plugins/` directory, enable it on KHost's Plugins page, and restart KHost. The zip carries
 `manifest.json`, the entry dll and its `.deps.json`, and never a copy of the KHost contract assemblies.
@@ -22,6 +24,9 @@ under KHost's `plugins/` directory, enable it on KHost's Plugins page, and resta
 The `.vtt` must share the song's name (`Song.mp4` → `Song.vtt`; on Linux the case may differ). Only plain audio and
 video files are claimed. A CD+G song's words are its picture, so a `.vtt` beside an MP3+G pair is left alone, and
 `.cdg`, `.zip` and other plugins' containers are never claimed. Files over 1 MB are ignored.
+
+The file is read as UTF-8 (WebVTT's own encoding); a byte-order mark for UTF-8 or UTF-16 is honoured, and a file
+that is not valid UTF-8 is read as Latin-1 rather than refused.
 
 Supported:
 
@@ -48,7 +53,7 @@ Ignored:
 
 ## Build from source
 
-The plugin builds against the published contracts, `KHost.Abstractions` and `KHost.Common` 1.4.0, as NuGet packages.
+The plugin builds against the published contracts, `KHost.Abstractions` and `KHost.Common` 1.6.0, as NuGet packages.
 
 ```bash
 dotnet build src/KHost.Plugins.WebVtt -c Release
