@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KHost.Plugins.WebVtt/KHost.Plugins.WebVtt.csproj" />
+  </Folder>
+
+  <Folder Name="/tests/">
+    <Project Path="tests/KHost.Plugins.WebVtt.Tests/KHost.Plugins.WebVtt.Tests.csproj" />
+  </Folder>
+</Solution>

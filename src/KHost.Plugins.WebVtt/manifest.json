@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/riddlemd/KHost/main/src/KHost.Abstractions/Models/Plugins/manifest.schema.json",
+  "id": "b8b62fe8-980b-4529-9518-acd97da29453",
+  "name": "WebVTT Lyrics",
+  "version": "1.0.0",
+  "author": "Michael Riddle",
+  "repository": "https://github.com/riddlemd/KHost.Plugins.WebVtt",
+  "license": "MIT",
+  "support": "https://github.com/riddlemd/KHost.Plugins.WebVtt/issues",
+  "description": "Shows the words from a .vtt (WebVTT) file beside a song (song.mp4 + song.vtt), word by word when the file times its words with inline timestamps.",
+  "icon": "badge-cc",
+  "entryAssembly": "KHost.Plugins.WebVtt.dll"
+}
