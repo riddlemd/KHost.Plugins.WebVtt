@@ -15,8 +15,8 @@ namespace KHost.Plugins.WebVtt;
 /// for a slot, and may come up part way through its words; a line is never taken off before its own
 /// last word to make room.
 ///
-/// The screen draws a line from its box's left edge and only shrinks text to fit, so centring is
-/// done here from an estimate of the text's width at the screen's weight of sans-serif.
+/// Every line gets a box as wide as the page within its margins and asks to be centred in it: the
+/// display sizes the words, and only it knows how wide its font draws them.
 /// </remarks>
 internal static partial class VttLayout
 {
@@ -39,10 +39,6 @@ internal static partial class VttLayout
     private const double TopSlotY = 128;
     private const double SlotGap = 8;
     private const double SideMargin = 20;
-
-    // The screen draws at 0.82 of the box's height in a 600-weight sans-serif, whose average
-    // character runs a little over half its size.
-    private const double CharWidthPerHeight = 0.82 * 0.56;
 
     [GeneratedRegex(@"[\p{IsHebrew}\p{IsArabic}]")]
     private static partial Regex RightToLeftLetter();
@@ -80,7 +76,8 @@ internal static partial class VttLayout
                 [
                     new LyricLine
                     {
-                        Position = BoxFor(lines[i], slot: i % 2),
+                        Position = BoxFor(slot: i % 2),
+                        Alignment = LyricAlignment.Center,
                         Syllables = [.. lines[i].Words.Select(w => new LyricSyllable(w.StartSeconds, w.EndSeconds, w.Text))],
                     },
                 ],
@@ -123,12 +120,6 @@ internal static partial class VttLayout
         return bars;
     }
 
-    private static LyricBox BoxFor(VttLine line, int slot)
-    {
-        var characters = line.Words.Sum(w => w.Text.Length);
-        var width = Math.Min(Bounds.Width - 2 * SideMargin, Math.Max(LineHeight, characters * LineHeight * CharWidthPerHeight));
-        var y = TopSlotY + slot * (LineHeight + SlotGap);
-
-        return new LyricBox((Bounds.Width - width) / 2, y, width, LineHeight);
-    }
+    private static LyricBox BoxFor(int slot)
+        => new(SideMargin, TopSlotY + slot * (LineHeight + SlotGap), Bounds.Width - 2 * SideMargin, LineHeight);
 }

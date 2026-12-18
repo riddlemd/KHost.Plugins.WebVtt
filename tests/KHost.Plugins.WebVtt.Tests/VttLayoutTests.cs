@@ -105,18 +105,21 @@ public class VttLayoutTests
     }
 
     [Fact]
-    public void Lines_AreCentred_AndWithinTheBounds()
+    public void EveryLine_GetsAFullWidthBoxInsideTheMargins_AndIsCentredInIt()
     {
+        // The width the words draw at is the display's to know; the box is the room they have.
         var lyrics = Lay("00:01.000 --> 00:02.000\nHi\n\n00:03.000 --> 00:04.000\nA much longer line of lyrics that is quite wide indeed, and then some more words after it")!;
 
         foreach (var page in lyrics.Pages)
         {
-            var box = page.Lines[0].Position!;
-            Assert.True(box.X >= 0 && box.X + box.Width <= lyrics.Bounds.Width);
-            Assert.Equal(lyrics.Bounds.Width / 2, box.X + box.Width / 2, 6);
+            var line = page.Lines[0];
+            var box = line.Position!;
+            Assert.Equal(LyricAlignment.Center, line.Alignment);
+            Assert.True(box.X > 0);
+            Assert.Equal(lyrics.Bounds.Width - box.X, box.X + box.Width, 6);
         }
 
-        Assert.True(lyrics.Pages[1].Lines[0].Position!.Width > lyrics.Pages[0].Lines[0].Position!.Width);
+        Assert.Equal(lyrics.Pages[0].Lines[0].Position!.Width, lyrics.Pages[1].Lines[0].Position!.Width);
     }
 
     [Fact]
