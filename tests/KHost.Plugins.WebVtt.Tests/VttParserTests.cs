@@ -478,6 +478,103 @@ public class VttParserTests
     public void ABlankPayloadLine_IsNotALine()
         => Assert.Equal(["a", "b"], Texts(Doc("WEBVTT\n\n00:00.000 --> 00:04.000\na\n \nb")));
 
+    // ---- rolling captions (YouTube auto-captions) ----
+
+    // YouTube's auto-captions roll two lines up the screen. The cue that brings a line in times its
+    // words; a cue of 10 ms then holds it alone; the next cue shows it again, untimed, on top of the
+    // next line. Shape copied from real downloads (yt-dlp --write-auto-subs), words from the Battle
+    // Hymn of the Republic (public domain).
+    // A line of one space keeps a cue going where an empty one would end it, as YouTube writes it.
+    private static readonly string Rolling = string.Join('\n',
+        "WEBVTT",
+        "Kind: captions",
+        "Language: en",
+        "",
+        "00:00:01.000 --> 00:00:04.000 align:start position:0%",
+        " ",
+        "Mine<00:00:01.500><c> eyes</c><00:00:02.000><c> have</c><00:00:02.500><c> seen</c>",
+        "",
+        "00:00:04.000 --> 00:00:04.010 align:start position:0%",
+        "Mine eyes have seen",
+        " ",
+        "",
+        "00:00:04.010 --> 00:00:07.000 align:start position:0%",
+        "Mine eyes have seen",
+        "the<00:00:04.500><c> glory</c><00:00:05.500><c> of</c><00:00:06.000><c> the</c>",
+        "",
+        "00:00:07.000 --> 00:00:07.010 align:start position:0%",
+        "the glory of the",
+        " ",
+        "",
+        "00:00:07.010 --> 00:00:09.000 align:start position:0%",
+        "the glory of the",
+        "coming");
+
+    [Fact]
+    public void RollingCaptions_GiveEachLineOnce()
+        => Assert.Equal(["Mine eyes have seen", "the glory of the", "coming"], Texts(Doc(Rolling)));
+
+    [Fact]
+    public void RollingCaptions_KeepTheTimedCopy_AndItsFirstWordStartsWithItsCue()
+    {
+        var lines = Doc(Rolling).Cues.SelectMany(c => c.Lines).ToList();
+
+        Assert.Equal([1.0, 1.5, 2.0, 2.5], lines[0].Words.Select(w => w.StartSeconds));
+        Assert.Equal([4.01, 4.5, 5.5, 6.0], lines[1].Words.Select(w => w.StartSeconds));
+        Assert.Equal(7, lines[1].EndSeconds);
+        Assert.Equal(7.01, lines[2].StartSeconds);
+        Assert.Equal(9, lines[2].EndSeconds);
+    }
+
+    [Fact]
+    public void ACarriedOverLine_IsDropped_EvenWhenItsOwnCueHadNoTimestamps()
+    {
+        // A one-word line comes as a cue with no timestamps at all, and is carried over all the same.
+        var doc = Doc("WEBVTT\n\n00:01.000 --> 00:02.000\n \nHe\n\n00:02.000 --> 00:02.010\nHe\n \n\n00:02.010 --> 00:05.000\nHe\nis trampling");
+
+        Assert.Equal(["He", "is trampling"], Texts(doc));
+        Assert.Equal(2.01, doc.Cues[^1].Lines[0].StartSeconds, 6);
+    }
+
+    [Fact]
+    public void RollUpCaptionsOfThreeLines_GiveEachLineOnce()
+        => Assert.Equal(["one", "two", "three"], Texts(Doc(
+            "WEBVTT\n\n00:00.000 --> 00:02.000\none\n\n00:02.000 --> 00:04.000\none\ntwo\n\n00:04.000 --> 00:06.000\none\ntwo\nthree")));
+
+    [Fact]
+    public void ADroppedCarryOverLine_StillOpensItsVoiceForTheLinesAfterIt()
+    {
+        var lines = Doc("WEBVTT\n\n00:00.000 --> 00:02.000\n<v Ann>Hello\n\n00:02.000 --> 00:04.000\n<v Ann>Hello\nworld").Cues.SelectMany(c => c.Lines).ToList();
+
+        Assert.Equal(["Hello", "world"], lines.Select(Text));
+        Assert.Equal(["Ann", "Ann"], lines.Select(l => l.Voice));
+    }
+
+    [Fact]
+    public void ATinyCueWithWordsOfItsOwn_IsKept()
+        => Assert.Equal(["Glory", "Hey", "hallelujah"], Texts(Doc(
+            "WEBVTT\n\n00:01.000 --> 00:02.000\nGlory\n\n00:02.000 --> 00:02.010\nHey\n\n00:02.010 --> 00:03.000\nhallelujah")));
+
+    [Fact]
+    public void AChorusLineSungTwice_InBackToBackCues_IsKept()
+        => Assert.Equal(["Glory, glory, hallelujah", "Glory, glory, hallelujah"], Texts(Doc(
+            "WEBVTT\n\n00:01.000 --> 00:03.000\nGlory, glory, hallelujah\n\n00:03.000 --> 00:05.000\nGlory, glory, hallelujah")));
+
+    [Fact]
+    public void ATwoLineChorusSungTwice_IsKept()
+        => Assert.Equal(["Glory, glory", "hallelujah", "Glory, glory", "hallelujah"], Texts(Doc(
+            "WEBVTT\n\n00:01.000 --> 00:05.000\nGlory, glory\nhallelujah\n\n00:05.000 --> 00:09.000\nGlory, glory\nhallelujah")));
+
+    [Fact]
+    public void ALineRepeatedOnTopOfTheNextCue_WithItsOwnTimestamps_IsKept()
+        => Assert.Equal(["His truth", "His truth", "is marching on"], Texts(Doc(
+            "WEBVTT\n\n00:01.000 --> 00:03.000\nHis truth\n\n00:03.000 --> 00:07.000\nHis <00:04.000>truth\nis <00:06.000>marching on")));
+
+    [Fact]
+    public void ALineRepeatedOnTopOfACueAfterAGap_IsKept()
+        => Assert.Equal(["His truth", "His truth", "is marching on"], Texts(Doc(
+            "WEBVTT\n\n00:01.000 --> 00:03.000\nHis truth\n\n00:05.000 --> 00:09.000\nHis truth\nis marching on")));
+
     // ---- overlap ----
 
     [Fact]

@@ -38,6 +38,9 @@ Supported:
 - **Voices:** `<v Name>` and `<v.loud Name>` set the singer of a line, for duets.
 - Entities `&amp; &lt; &gt; &nbsp; &lrm; &rlm;` and numeric ones (`&#233;`, `&#x1F3A4;`).
 - **Multi-line cues:** each payload line is a line of lyrics, sung one after the other in the cue's time.
+- **YouTube auto-captions** (`yt-dlp --write-auto-subs`): these roll two lines up the screen, writing each line three
+  times (timed in its own cue, held alone for 10 ms, then untimed above the next line). Each line is shown once, with
+  its own word timing. Only that pattern is collapsed: a chorus line sung twice in back-to-back cues stays twice.
 - **Overlapping cues:** both are shown, in the two rolling slots; a third waits for a slot, and a line is never taken
   off before its last word.
 - Long silences get a count-in bar, and Hebrew/Arabic text is drawn right to left.

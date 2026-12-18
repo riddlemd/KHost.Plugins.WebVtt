@@ -24,6 +24,9 @@ internal sealed record VttCue(double StartSeconds, double EndSeconds, IReadOnlyL
 /// <summary>What a .vtt file says: its cues in start order.</summary>
 internal sealed record VttDocument(IReadOnlyList<VttCue> Cues, bool HasWordTiming);
 
+/// <summary>A cue as written: its window and its payload lines, markup and all.</summary>
+internal sealed record RawCue(double StartSeconds, double EndSeconds, IReadOnlyList<string> Payload);
+
 /// <summary>Reads WebVTT (W3C) captions, with the inline <c>&lt;00:00:01.500&gt;</c> timestamps that
 /// make them karaoke.</summary>
 /// <remarks>
@@ -47,7 +50,9 @@ internal sealed record VttDocument(IReadOnlyList<VttCue> Cues, bool HasWordTimin
 /// <item>Cue settings (<c>line</c>, <c>position</c>, <c>align</c>, <c>size</c>, <c>vertical</c>, <c>region</c>) are
 /// ignored: the screen's karaoke layout decides where words go.</item>
 /// </list>
-/// A payload line is a line of lyrics: a two-line cue is two lines sung one after the other. A cue with
+/// A payload line is a line of lyrics: a two-line cue is two lines sung one after the other. Rolling
+/// captions (YouTube's auto-captions), which show every line again in the cues after its own, are
+/// collapsed to one copy of each line first; see <see cref="RollingCaptions"/>. A cue with
 /// no inline timestamps has its words share the cue's time by length, so the chase sweeps it.
 /// Nothing here throws on bad input; what cannot be read is skipped.
 /// </remarks>
@@ -64,14 +69,19 @@ internal static class VttParser
 
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
+        var raw = new List<RawCue>();
+        foreach (var block in Blocks(lines))
+            if (ReadTiming(block) is { } cue) raw.Add(cue);
+
         var cues = new List<VttCue>();
         var hasWordTiming = false;
 
-        foreach (var block in Blocks(lines))
+        foreach (var cue in RollingCaptions.Collapse(raw))
         {
-            if (ReadCue(block) is not { } cue) continue;
-            cues.Add(cue.Cue);
-            hasWordTiming |= cue.HasStamps;
+            var (payloadLines, hasStamps) = ReadPayload(string.Join('\n', cue.Payload), cue.StartSeconds, cue.EndSeconds);
+            if (payloadLines.Count == 0) continue;
+            cues.Add(new VttCue(cue.StartSeconds, cue.EndSeconds, payloadLines));
+            hasWordTiming |= hasStamps;
         }
 
         // Stable: cues that start together keep the file's order.
@@ -119,7 +129,8 @@ internal static class VttParser
         if (arrow > 0) yield return block[arrow..];
     }
 
-    private static (VttCue Cue, bool HasStamps)? ReadCue(List<string> block)
+    /// <summary>A cue's timing and its payload lines as written.</summary>
+    private static RawCue? ReadTiming(List<string> block)
     {
         // The timing line is the first or second line (an identifier may come first).
         var at = block[0].Contains("-->", StringComparison.Ordinal) ? 0
@@ -130,10 +141,7 @@ internal static class VttParser
         if (at < 0) return null;
         if (!TryTiming(block[at], out var start, out var end)) return null;
 
-        var payload = string.Join('\n', block.Skip(at + 1));
-        var (lines, hasStamps) = ReadPayload(payload, start, end);
-
-        return lines.Count == 0 ? null : (new VttCue(start, end, lines), hasStamps);
+        return new RawCue(start, end, [.. block.Skip(at + 1)]);
     }
 
     // ---- timing ----
