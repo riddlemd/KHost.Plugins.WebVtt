@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
+using KHost.Common.Lyrics;
 
 namespace KHost.Plugins.WebVtt;
 
@@ -21,7 +23,10 @@ internal sealed record VttLine(string? Voice, IReadOnlyList<VttWord> Words)
 internal sealed record VttCue(double StartSeconds, double EndSeconds, IReadOnlyList<VttLine> Lines);
 
 /// <summary>What a .vtt file says: its cues in start order.</summary>
-internal sealed record VttDocument(IReadOnlyList<VttCue> Cues, bool HasWordTiming);
+internal sealed record VttDocument(IReadOnlyList<VttCue> Cues);
+
+/// <summary>A cue as written: its window and its payload lines, markup and all.</summary>
+internal sealed record RawCue(double StartSeconds, double EndSeconds, IReadOnlyList<string> Payload);
 
 /// <summary>Reads WebVTT (W3C) captions, with the inline <c>&lt;00:00:01.500&gt;</c> timestamps that
 /// make them karaoke.</summary>
@@ -37,7 +42,10 @@ internal sealed record VttDocument(IReadOnlyList<VttCue> Cues, bool HasWordTimin
 /// segment runs to the next timestamp, and the last to the cue's end. A timestamp that runs backwards or
 /// past the cue is held inside it.</item>
 /// <item><c>&lt;v Name&gt;</c> / <c>&lt;v.loud Name&gt;</c> name the singer of a line (a voice span left open
-/// runs on to the next lines); the first voice met on a line is the line's.</item>
+/// runs on to the next lines); the first voice named on a line is the line's, even when words outside any
+/// voice span come before it.</item>
+/// <item>Caption tokens that are not sung are dropped: square-bracketed sound tags (<c>[Music]</c>) and a
+/// speaker-change marker (<c>&gt;&gt;</c>) starting a line. A cue left with no words is skipped.</item>
 /// <item>Every other tag is stripped. The annotation of <c>&lt;ruby&gt;</c>, <c>&lt;rt&gt;</c> (and <c>&lt;rp&gt;</c>) is
 /// dropped, leaving the base text, since it would sit in the line as a second copy of the words.</item>
 /// <item>Entities <c>&amp;amp; &amp;lt; &amp;gt; &amp;nbsp; &amp;lrm; &amp;rlm;</c> and numeric ones are decoded; anything
@@ -45,11 +53,13 @@ internal sealed record VttDocument(IReadOnlyList<VttCue> Cues, bool HasWordTimin
 /// <item>Cue settings (<c>line</c>, <c>position</c>, <c>align</c>, <c>size</c>, <c>vertical</c>, <c>region</c>) are
 /// ignored: the screen's karaoke layout decides where words go.</item>
 /// </list>
-/// A payload line is a line of lyrics: a two-line cue is two lines sung one after the other. A cue with
+/// A payload line is a line of lyrics: a two-line cue is two lines sung one after the other. Rolling
+/// captions (YouTube's auto-captions), which show every line again in the cues after its own, are
+/// collapsed to one copy of each line first; see <see cref="RollingCaptions"/>. A cue with
 /// no inline timestamps has its words share the cue's time by length, so the chase sweeps it.
 /// Nothing here throws on bad input; what cannot be read is skipped.
 /// </remarks>
-internal static class VttParser
+internal static partial class VttParser
 {
     /// <summary>Returns the document, or null when the text is not WebVTT.</summary>
     public static VttDocument? Parse(string text)
@@ -62,18 +72,19 @@ internal static class VttParser
 
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
-        var cues = new List<VttCue>();
-        var hasWordTiming = false;
-
+        var raw = new List<RawCue>();
         foreach (var block in Blocks(lines))
+            if (ReadTiming(block) is { } cue) raw.Add(cue);
+
+        var cues = new List<VttCue>();
+        foreach (var cue in RollingCaptions.Collapse(raw))
         {
-            if (ReadCue(block) is not { } cue) continue;
-            cues.Add(cue.Cue);
-            hasWordTiming |= cue.HasStamps;
+            var payloadLines = ReadPayload(string.Join('\n', cue.Payload), cue.StartSeconds, cue.EndSeconds);
+            if (payloadLines.Count > 0) cues.Add(new VttCue(cue.StartSeconds, cue.EndSeconds, payloadLines));
         }
 
         // Stable: cues that start together keep the file's order.
-        return new VttDocument([.. cues.OrderBy(c => c.StartSeconds)], hasWordTiming);
+        return new VttDocument([.. cues.OrderBy(c => c.StartSeconds)]);
     }
 
     /// <summary>The blocks after the header, in file order.</summary>
@@ -117,7 +128,8 @@ internal static class VttParser
         if (arrow > 0) yield return block[arrow..];
     }
 
-    private static (VttCue Cue, bool HasStamps)? ReadCue(List<string> block)
+    /// <summary>A cue's timing and its payload lines as written.</summary>
+    private static RawCue? ReadTiming(List<string> block)
     {
         // The timing line is the first or second line (an identifier may come first).
         var at = block[0].Contains("-->", StringComparison.Ordinal) ? 0
@@ -128,10 +140,7 @@ internal static class VttParser
         if (at < 0) return null;
         if (!TryTiming(block[at], out var start, out var end)) return null;
 
-        var payload = string.Join('\n', block.Skip(at + 1));
-        var (lines, hasStamps) = ReadPayload(payload, start, end);
-
-        return lines.Count == 0 ? null : (new VttCue(start, end, lines), hasStamps);
+        return new RawCue(start, end, [.. block.Skip(at + 1)]);
     }
 
     // ---- timing ----
@@ -191,10 +200,10 @@ internal static class VttParser
 
     private sealed record Open(string Name, string? Voice);
 
-    private static (List<VttLine> Lines, bool HasStamps) ReadPayload(string payload, double cueStart, double cueEnd)
+    private static List<VttLine> ReadPayload(string payload, double cueStart, double cueEnd)
     {
         var segments = new List<Segment>();
-        var voices = new Dictionary<int, string?>();
+        var voices = new Dictionary<int, string>();
         var stack = new List<Open>();
         var text = new StringBuilder();
         var segStart = cueStart;
@@ -226,8 +235,10 @@ internal static class VttParser
                 else
                 {
                     text.Append(c);
-                    var voice = stack.LastOrDefault(o => o.Name == "v")?.Voice;
-                    voices.TryAdd(lineNo, voice);
+                    // The first singer named on the line is its singer, even after words sung outside
+                    // any voice span ("I like <v Salame>lime.</v>").
+                    if (stack.LastOrDefault(o => o.Name == "v")?.Voice is { } voice)
+                        voices.TryAdd(lineNo, voice);
                 }
             }
         }
@@ -282,7 +293,7 @@ internal static class VttParser
 
         Flush(cueEnd);
 
-        return (BuildLines(segments, voices, hasStamps), hasStamps);
+        return BuildLines(segments, voices, hasStamps);
     }
 
     /// <summary>The tag's name, lower case, without its classes or annotation.</summary>
@@ -294,14 +305,21 @@ internal static class VttParser
 
     // ---- words ----
 
-    private static List<VttLine> BuildLines(List<Segment> segments, Dictionary<int, string?> voices, bool hasStamps)
+    private static List<VttLine> BuildLines(List<Segment> segments, Dictionary<int, string> voices, bool hasStamps)
     {
         // A segment may run across payload lines; its time is shared out between them by length.
         var perLine = new SortedDictionary<int, List<VttWord>>();
+        var lineHasWords = new HashSet<int>();
 
         foreach (var segment in segments)
         {
             var pieces = segment.Text.Split('\n');
+            for (var k = 0; k < pieces.Length; k++)
+            {
+                pieces[k] = WithoutCaptionTokens(pieces[k], atLineStart: !lineHasWords.Contains(segment.StartLine + k));
+                if (pieces[k].Trim(' ').Length > 0) lineHasWords.Add(segment.StartLine + k);
+            }
+
             var weights = pieces.Select(p => (double)p.Trim(' ').Length).ToArray();
             var total = weights.Sum();
             // Space alone has no weight but still separates the words either side of it.
@@ -333,37 +351,50 @@ internal static class VttParser
         return lines;
     }
 
-    /// <summary>Splits a piece into its words, each with the space before it, sharing the piece's time
-    /// in proportion to their length.</summary>
+    /// <summary>A piece of a line less what captions show that is not sung: square-bracketed sound
+    /// tags (<c>[Music]</c>, <c>[Applause]</c>, <c>[music and singing]</c>) anywhere, and the speaker-change
+    /// marker (<c>&gt;&gt;</c> or <c>&gt;&gt;&gt;</c>) at the start of a line. Words in parentheses, such as a
+    /// backing vocal's <c>(ooh)</c>, are sung and kept.</summary>
+    private static string WithoutCaptionTokens(string piece, bool atLineStart)
+    {
+        if (piece.Length == 0) return piece;
+
+        var text = SoundTag().Replace(piece, "");
+        if (atLineStart) text = SpeakerChange().Replace(text, "");
+
+        return text.Length == piece.Length ? text : RunOfSpaces().Replace(text, " ");
+    }
+
+    [GeneratedRegex(@"\[[^\[\]\n]*\]")]
+    private static partial Regex SoundTag();
+
+    [GeneratedRegex(@"^ *>{2,3}(?= |$)")]
+    private static partial Regex SpeakerChange();
+
+    [GeneratedRegex(" {2,}")]
+    private static partial Regex RunOfSpaces();
+
+    /// <summary>Splits an untimed piece into its words, sharing its time by length, as
+    /// <see cref="LyricSyllables.SpreadByLength"/> does for every lyrics plugin.</summary>
+    /// <remarks>A no-break space (<c>&amp;nbsp;</c>) holds two words together in WebVTT, where the shared
+    /// helper would split at any space: it is stood in for by a character the piece does not use, and
+    /// put back after.</remarks>
     private static IEnumerable<VttWord> SpreadWords(VttWord piece)
     {
-        var words = new List<string>();
-        var current = new StringBuilder();
+        var text = piece.Text;
+        var stand = '\0';
 
-        foreach (var c in piece.Text)
+        if (text.Contains(NoBreakSpace))
         {
-            if (c == ' ' && current.Length > 0 && current[^1] != ' ')
-            {
-                words.Add(current.ToString());
-                current.Clear();
-            }
-
-            current.Append(c);
+            stand = Enumerable.Range(0xE000, 0x1900).Select(c => (char)c).First(c => !text.Contains(c));
+            text = text.Replace(NoBreakSpace, stand);
         }
 
-        if (current.Length > 0) words.Add(current.ToString());
-
-        var weights = words.Select(w => Math.Max(1, w.Trim(' ').Length)).ToList();
-        var total = (double)weights.Sum();
-        var at = piece.StartSeconds;
-
-        for (var k = 0; k < words.Count; k++)
-        {
-            var to = k == words.Count - 1 ? piece.EndSeconds : at + (piece.EndSeconds - piece.StartSeconds) * weights[k] / total;
-            yield return new VttWord(at, to, words[k]);
-            at = to;
-        }
+        return LyricSyllables.SpreadByLength(piece.StartSeconds, piece.EndSeconds, text)
+            .Select(s => new VttWord(s.StartSeconds, s.EndSeconds, stand == '\0' ? s.Text : s.Text.Replace(stand, NoBreakSpace)));
     }
+
+    private const char NoBreakSpace = '\u00A0';
 
     /// <summary>Makes the spacing right: no space at either end of the line or twice running, and a
     /// piece that is only space gives its space to the next piece instead of being a syllable.</summary>

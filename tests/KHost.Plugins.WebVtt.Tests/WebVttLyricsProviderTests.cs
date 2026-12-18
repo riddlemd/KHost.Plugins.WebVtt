@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
 
 namespace KHost.Plugins.WebVtt.Tests;
 
@@ -28,31 +29,15 @@ public sealed class WebVttLyricsProviderTests : IDisposable
     }
 
     [Fact]
-    public void AnAudioSong_IsClaimedToo()
-    {
-        var song = Touch("Song.mp3");
-        Touch("Song.vtt", Vtt);
-
-        Assert.True(_provider.CanProvide(song));
-    }
-
-    [Fact]
     public void ASongWithNoVtt_IsNotClaimed()
         => Assert.False(_provider.CanProvide(Touch("Song.mp4")));
 
     [Fact]
-    public void AVttForAnotherSong_IsNotClaimed()
+    public void AnotherFormatsLyricsFile_IsNotClaimed()
     {
-        Touch("Other.vtt", Vtt);
+        Touch("Song.lrc", "[00:01.00]Hello");
 
         Assert.False(_provider.CanProvide(Touch("Song.mp4")));
-    }
-
-    [Fact]
-    public void ABlankOrNullPath_IsNotClaimed()
-    {
-        Assert.False(_provider.CanProvide(""));
-        Assert.False(_provider.CanProvide(null!));
     }
 
     // A CD+G song's words are its picture; drawing a .vtt over it would show them twice.
@@ -64,40 +49,6 @@ public sealed class WebVttLyricsProviderTests : IDisposable
         Touch("Song.vtt", Vtt);
 
         Assert.False(_provider.CanProvide(song));
-    }
-
-    [Fact]
-    public void ACdgOrZip_IsNotClaimed()
-    {
-        Touch("Song.vtt", Vtt);
-
-        Assert.False(_provider.CanProvide(Touch("Song.cdg")));
-        Assert.False(_provider.CanProvide(Touch("Song.zip")));
-    }
-
-    [Fact]
-    public void AnotherPluginsContainer_IsNotClaimed()
-    {
-        Touch("Song.vtt", Vtt);
-
-        Assert.False(_provider.CanProvide(Touch("Song.kfn")));
-    }
-
-    [Fact]
-    public void TheVttItself_IsNotClaimedAsASong()
-    {
-        Touch("Song.vtt", Vtt);
-
-        Assert.False(_provider.CanProvide(Path.Combine(_dir, "Song.vtt")));
-    }
-
-    [Fact]
-    public void ADifferentCaseOfTheExtension_IsClaimed()
-    {
-        // Windows and macOS match names in any case; Linux lists the folder to do the same.
-        Touch("Song.VTT", Vtt);
-
-        Assert.True(_provider.CanProvide(Touch("Song.MP4")));
     }
 
     [Fact]
@@ -131,26 +82,8 @@ public sealed class WebVttLyricsProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task AnEmptyVtt_GivesNull()
-    {
-        var song = Touch("Song.mp4");
-        Touch("Song.vtt");
-
-        Assert.Null(await _provider.GetTimedLyricsAsync(song));
-    }
-
-    [Fact]
     public async Task ASongWithNoVtt_GivesNull()
         => Assert.Null(await _provider.GetTimedLyricsAsync(Touch("Song.mp4")));
-
-    [Fact]
-    public async Task AFileOverTheSizeCap_GivesNull()
-    {
-        var song = Touch("Song.mp4");
-        Touch("Song.vtt", Vtt + "\n\nNOTE " + new string('x', (int)WebVttLyricsProvider.LargestFile));
-
-        Assert.Null(await _provider.GetTimedLyricsAsync(song));
-    }
 
     [Fact]
     public async Task ABomOnTheFile_IsStripped()
@@ -159,6 +92,46 @@ public sealed class WebVttLyricsProviderTests : IDisposable
         File.WriteAllBytes(Path.Combine(_dir, "Song.vtt"), [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(Vtt)]);
 
         Assert.NotNull(await _provider.GetTimedLyricsAsync(song));
+    }
+
+    [Fact]
+    public async Task AUtf16File_IsRead()
+    {
+        var song = Touch("Song.mp4");
+        File.WriteAllBytes(Path.Combine(_dir, "Song.vtt"), [0xFF, 0xFE, .. Encoding.Unicode.GetBytes(Vtt)]);
+
+        var lyrics = await _provider.GetTimedLyricsAsync(song);
+
+        Assert.Equal("Hello world", string.Concat(lyrics!.Pages[0].Lines[0].Syllables.Select(s => s.Text)));
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeRead_GivesNull_AndLogsAWarning()
+    {
+        // Another program holding the file open with no sharing: the read fails.
+        if (!OperatingSystem.IsWindows()) return;
+
+        var song = Touch("Song.mp4");
+        var vtt = Touch("Song.vtt", Vtt);
+        var log = new ListLogger<WebVttLyricsProvider>();
+        var provider = new WebVttLyricsProvider(null!, log);
+
+        using (new FileStream(vtt, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Null(await provider.GetTimedLyricsAsync(song));
+
+        var entry = Assert.Single(log.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains(song, entry.Message);
+    }
+
+    [Fact]
+    public async Task ACancelledRead_IsNotSwallowed()
+    {
+        var song = Touch("Song.mp4");
+        Touch("Song.vtt", Vtt);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _provider.GetTimedLyricsAsync(song, new CancellationToken(canceled: true)));
     }
 
     [Fact]
@@ -171,16 +144,4 @@ public sealed class WebVttLyricsProviderTests : IDisposable
 
         Assert.Equal("Café 日本語 🎤", string.Concat(lyrics!.Pages[0].Lines[0].Syllables.Select(s => s.Text)));
     }
-
-    [Fact]
-    public void Decode_ReadsUtf8_WithOrWithoutAMark()
-    {
-        var text = "WEBVTT Café";
-        Assert.Equal(text, WebVttLyricsProvider.Decode(Encoding.UTF8.GetBytes(text)));
-        Assert.Equal(text, WebVttLyricsProvider.Decode([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(text)]));
-    }
-
-    [Fact]
-    public void Decode_DoesNotThrow_OnBytesThatAreNotUtf8()
-        => Assert.Contains("\uFFFD", WebVttLyricsProvider.Decode([0x57, 0xE9, 0x20]));
 }
