@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using KHost.Common.Lyrics;
 
 namespace KHost.Plugins.WebVtt;
 
@@ -333,37 +334,27 @@ internal static class VttParser
         return lines;
     }
 
-    /// <summary>Splits a piece into its words, each with the space before it, sharing the piece's time
-    /// in proportion to their length.</summary>
+    /// <summary>Splits an untimed piece into its words, sharing its time by length, as
+    /// <see cref="LyricSyllables.SpreadByLength"/> does for every lyrics plugin.</summary>
+    /// <remarks>A no-break space (<c>&amp;nbsp;</c>) holds two words together in WebVTT, where the shared
+    /// helper would split at any space: it is stood in for by a character the piece does not use, and
+    /// put back after.</remarks>
     private static IEnumerable<VttWord> SpreadWords(VttWord piece)
     {
-        var words = new List<string>();
-        var current = new StringBuilder();
+        var text = piece.Text;
+        var stand = '\0';
 
-        foreach (var c in piece.Text)
+        if (text.Contains(NoBreakSpace))
         {
-            if (c == ' ' && current.Length > 0 && current[^1] != ' ')
-            {
-                words.Add(current.ToString());
-                current.Clear();
-            }
-
-            current.Append(c);
+            stand = Enumerable.Range(0xE000, 0x1900).Select(c => (char)c).First(c => !text.Contains(c));
+            text = text.Replace(NoBreakSpace, stand);
         }
 
-        if (current.Length > 0) words.Add(current.ToString());
-
-        var weights = words.Select(w => Math.Max(1, w.Trim(' ').Length)).ToList();
-        var total = (double)weights.Sum();
-        var at = piece.StartSeconds;
-
-        for (var k = 0; k < words.Count; k++)
-        {
-            var to = k == words.Count - 1 ? piece.EndSeconds : at + (piece.EndSeconds - piece.StartSeconds) * weights[k] / total;
-            yield return new VttWord(at, to, words[k]);
-            at = to;
-        }
+        return LyricSyllables.SpreadByLength(piece.StartSeconds, piece.EndSeconds, text)
+            .Select(s => new VttWord(s.StartSeconds, s.EndSeconds, stand == '\0' ? s.Text : s.Text.Replace(stand, NoBreakSpace)));
     }
+
+    private const char NoBreakSpace = '\u00A0';
 
     /// <summary>Makes the spacing right: no space at either end of the line or twice running, and a
     /// piece that is only space gives its space to the next piece instead of being a syllable.</summary>
