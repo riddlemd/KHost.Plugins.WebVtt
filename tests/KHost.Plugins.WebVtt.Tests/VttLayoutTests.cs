@@ -79,6 +79,34 @@ public class VttLayoutTests
     }
 
     [Fact]
+    public void HoweverCuesOverlap_NoLineIsTakenOffBeforeItsLastWord()
+    {
+        var random = new Random(2026);
+
+        for (var n = 0; n < 500; n++)
+        {
+            var cues = Enumerable.Range(0, random.Next(1, 10)).Select(_ =>
+            {
+                var start = random.Next(0, 4000) / 100.0;
+                var end = start + random.Next(1, 1500) / 100.0;
+                var middle = (start + end) / 2;
+                var payload = random.Next(3) == 0 ? $"one <{Stamp(middle)}>two" : random.Next(2) == 0 ? "one two\nthree" : "one";
+                return $"{Stamp(start)} --> {Stamp(end)}\n{payload}";
+            });
+
+            var lyrics = Lay(string.Join("\n\n", cues))!;
+
+            foreach (var page in lyrics.Pages)
+            {
+                Assert.True(page.ShowUntilSeconds >= page.Lines[0].Syllables[^1].EndSeconds);
+                Assert.True(page.ShowUntilSeconds >= page.ShowFromSeconds);
+            }
+        }
+
+        static string Stamp(double seconds) => TimeSpan.FromSeconds(seconds).ToString(@"hh\:mm\:ss\.fff", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    [Fact]
     public void LinesAreLaidOutByWhenTheyAreSung_NotByCue()
     {
         // A cue that starts first but whose second line is sung after the next cue's line.

@@ -1,0 +1,16 @@
+WEBVTT
+
+STYLE
+::cue(.myclass) {
+  color: yellow;
+}
+
+00:00:00.000 --> 00:00:08.000
+<c.myclass>Yellow!</c>
+<i.myclass>Yellow!</i>
+<u.myclass>Yellow!</u>
+<b.myclass>Yellow!</b>
+<u.myclass>Yellow!</u>
+<ruby.myclass>Yellow! <rt.myclass>Yellow!</rt></ruby>
+<v.myclass Kathryn>Yellow!</v>
+<lang.myclass en>Yellow!</lang>
