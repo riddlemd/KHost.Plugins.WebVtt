@@ -1,6 +1,8 @@
 using KHost.Abstractions.Models;
 using KHost.Abstractions.Services;
 using KHost.Common.Lyrics;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KHost.Plugins.WebVtt;
 
@@ -14,14 +16,18 @@ public sealed class WebVttLyricsProvider : ITimedLyricsProvider
 {
     internal const string Extension = ".vtt";
 
+    private readonly ILogger<WebVttLyricsProvider> _logger;
+
     /// <param name="plugin">Unused. Taken so an older host, which always hands an extension its
     /// plugin's context, can build this; a current host hands it only to a constructor that asks.</param>
-    public WebVttLyricsProvider(IPluginContext plugin)
+    /// <param name="logger">Where a file that cannot be read is reported.</param>
+    public WebVttLyricsProvider(IPluginContext plugin, ILogger<WebVttLyricsProvider> logger)
     {
+        _logger = logger;
     }
 
-    /// <summary>For tests: the context is never read.</summary>
-    internal WebVttLyricsProvider()
+    /// <summary>For tests: the context is never read and nothing is logged.</summary>
+    internal WebVttLyricsProvider() : this(null!, NullLogger<WebVttLyricsProvider>.Instance)
     {
     }
 
@@ -29,13 +35,27 @@ public sealed class WebVttLyricsProvider : ITimedLyricsProvider
     public bool CanProvide(string filePath) => LyricSidecar.Find(filePath, Extension) is not null;
 
     /// <inheritdoc />
+    /// <remarks>Never throws for what is in the file, or for a file that cannot be read: the song
+    /// plays without words, and the reason is logged as a warning. Cancellation is passed on.</remarks>
     public async Task<TimedLyrics?> GetTimedLyricsAsync(string filePath, CancellationToken cancellationToken = default)
     {
-        if (LyricSidecar.Find(filePath, Extension) is not { } vtt) return null;
+        try
+        {
+            if (LyricSidecar.Find(filePath, Extension) is not { } vtt) return null;
 
-        var bytes = await LyricSidecar.ReadAsync(vtt, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (bytes is null) return null;
+            var bytes = await LyricSidecar.ReadAsync(vtt, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (bytes is null) return null;
 
-        return VttParser.Parse(LyricText.Decode(bytes)) is { } document ? VttLayout.Lay(document) : null;
+            return VttParser.Parse(LyricText.Decode(bytes)) is { } document ? VttLayout.Lay(document) : null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the WebVTT lyrics for '{FilePath}'", filePath);
+            return null;
+        }
     }
 }

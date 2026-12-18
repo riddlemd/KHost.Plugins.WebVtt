@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
 
 namespace KHost.Plugins.WebVtt.Tests;
 
@@ -102,6 +103,35 @@ public sealed class WebVttLyricsProviderTests : IDisposable
         var lyrics = await _provider.GetTimedLyricsAsync(song);
 
         Assert.Equal("Hello world", string.Concat(lyrics!.Pages[0].Lines[0].Syllables.Select(s => s.Text)));
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeRead_GivesNull_AndLogsAWarning()
+    {
+        // Another program holding the file open with no sharing: the read fails.
+        if (!OperatingSystem.IsWindows()) return;
+
+        var song = Touch("Song.mp4");
+        var vtt = Touch("Song.vtt", Vtt);
+        var log = new ListLogger<WebVttLyricsProvider>();
+        var provider = new WebVttLyricsProvider(null!, log);
+
+        using (new FileStream(vtt, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Null(await provider.GetTimedLyricsAsync(song));
+
+        var entry = Assert.Single(log.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains(song, entry.Message);
+    }
+
+    [Fact]
+    public async Task ACancelledRead_IsNotSwallowed()
+    {
+        var song = Touch("Song.mp4");
+        Touch("Song.vtt", Vtt);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _provider.GetTimedLyricsAsync(song, new CancellationToken(canceled: true)));
     }
 
     [Fact]
